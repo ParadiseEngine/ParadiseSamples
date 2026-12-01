@@ -47,8 +47,9 @@ project targets `net10.0` and needs the engine's `net10.0` builds of the browser
 released `ParadiseVersion` ships them, the workflow packs those libraries from ParadiseEngine.
 
 [NativeAOT-LLVM browser build](.github/workflows/nativeaot-llvm.yml) publishes it on Linux,
-publishes the Mono build from the same engine packages, runs every scene of both in headless Chrome
-(WebGPU on SwiftShader) and writes size and per-frame CPU time side by side in the job summary. It
+publishes the Mono build from the same engine packages, runs the cube, compute and PBR scenes of both
+in headless Chrome (WebGPU on SwiftShader; the showcase is too heavy for it) and writes size and
+per-frame CPU time side by side in the job summary. It
 uploads the NativeAOT site as the `browser-nativeaot` artifact and deploys nothing.
 `scripts/smoke-browser.mjs` is that scene runner; `SMOKE_GPU=1` uses the local GPU instead:
 

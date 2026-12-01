@@ -1,8 +1,8 @@
 name: NativeAOT-LLVM browser build
 
 # Publishes the browser renderer with NativeAOT-LLVM (dotnet/runtimelab) and with the Mono
-# interpreter from the same engine packages, runs every scene of both in headless Chrome, and
-# reports size and per-frame CPU time side by side. Experimental: it deploys nothing and the
+# interpreter from the same engine packages, runs the cube, compute and PBR scenes of both in
+# headless Chrome, and reports size and per-frame CPU time side by side. Experimental: it deploys nothing and the
 # Cloudflare site keeps the Mono build. NativeAOT-LLVM ships for .NET 10 only, so it needs the
 # engine's net10.0 builds of the browser libraries; until a released ParadiseVersion has them, the
 # engine packages are packed here from ENGINE_REF.
@@ -128,14 +128,16 @@ jobs:
                 console.log(`| ${label} | ${files} | ${mib(raw)} | ${mib(br)} | ${largest[0]} (${mib(largest[1])} MiB) |`);
               }
             ' artifacts/browser-nativeaot artifacts/browser-mono/wwwroot
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Headless Chrome, WebGPU on SwiftShader: fps is software rendering, cpuMs is the managed
-      # time per frame, comparable between the two runtimes on this machine.
-      - name: Run every scene on both builds
+      # time per frame, comparable between the two runtimes on this machine. The showcase is left
+      # out: on SwiftShader it doesn't finish setting up within four minutes on either runtime.
+      # Run it on a GPU with SMOKE_GPU=1 (README).
+      - name: Run the scenes on both builds
         env:
           STEADY_SECONDS: "5"
-          SCENE_TIMEOUT_SECONDS: "240"
+          SCENE_TIMEOUT_SECONDS: "180"
         run: |
           status=0
           {
@@ -144,9 +146,10 @@ jobs:
             echo
             echo "| Build | Scene | Result | fps, first 300 frames | cpuMs, first 300 | fps, steady | cpuMs, steady | Time to result | Failure |"
             echo "|---|---|---|---:|---:|---:|---:|---:|---|"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           for build in nativeaot:artifacts/browser-nativeaot mono:artifacts/browser-mono/wwwroot; do
-            node scripts/smoke-browser.mjs "${build#*:}" "${build%%:*}" cube compute pbr showcase >> "$GITHUB_STEP_SUMMARY" || status=1
+            node scripts/smoke-browser.mjs "${build#*:}" "${build%%:*}" cube compute pbr | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
           done
           exit $status
 

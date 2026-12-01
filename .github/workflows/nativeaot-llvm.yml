@@ -69,20 +69,10 @@ jobs:
           path: ~/.nuget/packages/_slang
           key: slang-${{ runner.os }}-${{ hashFiles('Directory.Build.props', 'Directory.Packages.props') }}
 
-      - name: Pack the engine's browser libraries
+      # Every engine package, as a release packs them: browser-capable ones carry net10.0 builds.
+      - name: Pack the engine packages
         working-directory: engine
-        run: |
-          for project in \
-            src/Foundation/Paradise.Features \
-            src/Foundation/Paradise.Features.Toml \
-            src/Foundation/Paradise.Geometry \
-            src/Foundation/Paradise.Diagnostics \
-            src/Rendering/Paradise.Rendering \
-            src/Rendering/Paradise.Rendering.Browser \
-            src/Rendering/Paradise.Rendering.Pbr \
-            src/Assets/Paradise.Assets.Gltf; do
-            dotnet pack "$project" -c Release -p:Version="$ENGINE_VERSION" -o "$GITHUB_WORKSPACE/artifacts/engine-feed"
-          done
+        run: bash .github/scripts/pack-all.sh "$ENGINE_VERSION" "$GITHUB_WORKSPACE/artifacts/engine-feed"
 
       - name: Publish with NativeAOT-LLVM
         run: |

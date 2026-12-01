@@ -22,6 +22,8 @@
     <!-- The renderer reads no KTX2; the viewer transcodes a GLB's textures before uploading them. -->
     <PackageReference Include="Paradise.Assets.Textures" />
     <PackageReference Include="Paradise.Features.Toml" />
+    <!-- Drives the animation mixer demo's mannequins. -->
+    <PackageReference Include="Paradise.Animation" />
   </ItemGroup>
 
   <ItemGroup>

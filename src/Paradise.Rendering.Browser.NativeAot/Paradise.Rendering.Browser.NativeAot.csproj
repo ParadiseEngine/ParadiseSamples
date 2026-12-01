@@ -25,8 +25,10 @@
     <!-- Emit the dotnet.js host API (dotnet.create, getAssemblyExports, JSImport/JSExport). -->
     <DotNetJsApi>true</DotNetJsApi>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- Debug info is embedded in the wasm by default and multiplies its size. -->
-    <NativeDebugSymbols>false</NativeDebugSymbols>
+    <!-- Any DebugType but none embeds DWARF in the wasm (NativeDebugSymbols), several times its size. -->
+    <DebugType>none</DebugType>
+    <!-- Native wasm exceptions instead of the emulated default; every WebGPU browser has them. -->
+    <WasmEnableExceptionHandling>true</WasmEnableExceptionHandling>
     <!-- NuGet.config adds dotnet-experimental without source mapping, so CI can add the engine
          packages it packs as another source; every version is pinned exactly. -->
     <NoWarn>$(NoWarn);NU1507</NoWarn>

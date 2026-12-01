@@ -1,7 +1,8 @@
 name: NativeAOT-LLVM browser build
 
-# Publishes the browser renderer with NativeAOT-LLVM (dotnet/runtimelab) instead of the Mono
-# interpreter, and uploads the site for comparison. Experimental: it deploys nothing and the
+# Publishes the browser renderer with NativeAOT-LLVM (dotnet/runtimelab) and with the Mono
+# interpreter from the same engine packages, runs every scene of both in headless Chrome, and
+# reports size and per-frame CPU time side by side. Experimental: it deploys nothing and the
 # Cloudflare site keeps the Mono build. NativeAOT-LLVM ships for .NET 10 only, so it needs the
 # engine's net10.0 builds of the browser libraries; until a released ParadiseVersion has them, the
 # engine packages are packed here from ENGINE_REF.
@@ -93,28 +94,61 @@ jobs:
             -bl:artifacts/nativeaot-publish.binlog
           echo "PUBLISH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
 
+      # The same sample and engine packages on Mono, for comparison.
+      - name: Publish with Mono
+        run: |
+          dotnet workload install wasm-tools
+          dotnet publish src/Paradise.Rendering.Browser.Sample -c Release -o artifacts/browser-mono \
+            -p:ParadiseVersion="$ENGINE_VERSION" \
+            -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts/engine-feed" \
+            -p:WarningsNotAsErrors=NU1507
+
       - name: Report size
         run: |
           {
             echo "### NativeAOT-LLVM browser site"
             echo
-            echo "Publish took ${PUBLISH_SECONDS}s."
+            echo "NativeAOT-LLVM publish took ${PUBLISH_SECONDS}s. Sizes exclude source maps and precompressed copies."
             echo
             node -e '
               const { readdirSync, readFileSync, statSync } = require("node:fs");
-              const { brotliCompressSync } = require("node:zlib");
-              const root = process.argv[1];
+              const { brotliCompressSync, constants } = require("node:zlib");
               const walk = d => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]);
-              let raw = 0, br = 0;
-              console.log("| File | Raw bytes | Brotli bytes |\n|---|---:|---:|");
-              for (const file of walk(root).sort()) {
-                const size = statSync(file).size, compressed = brotliCompressSync(readFileSync(file)).length;
-                raw += size; br += compressed;
-                console.log(`| ${file.slice(root.length + 1)} | ${size} | ${compressed} |`);
+              const mib = n => (n / 1048576).toFixed(2);
+              console.log("| Build | Files | Raw MiB | Brotli MiB | Largest file |\n|---|---:|---:|---:|---|");
+              for (const [label, root] of [["NativeAOT-LLVM", process.argv[1]], ["Mono interpreter", process.argv[2]]]) {
+                let raw = 0, br = 0, files = 0, largest = ["", 0];
+                for (const file of walk(root)) {
+                  if (/\.(br|gz|map)$/.test(file)) continue;
+                  const size = statSync(file).size;
+                  raw += size; files++;
+                  br += brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+                  if (size > largest[1]) largest = [file.slice(root.length + 1), size];
+                }
+                console.log(`| ${label} | ${files} | ${mib(raw)} | ${mib(br)} | ${largest[0]} (${mib(largest[1])} MiB) |`);
               }
-              console.log(`| **Total** | **${raw}** | **${br}** |`);
-            ' artifacts/browser-nativeaot
+            ' artifacts/browser-nativeaot artifacts/browser-mono/wwwroot
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Headless Chrome, WebGPU on SwiftShader: fps is software rendering, cpuMs is the managed
+      # time per frame, comparable between the two runtimes on this machine.
+      - name: Run every scene on both builds
+        env:
+          STEADY_SECONDS: "5"
+          SCENE_TIMEOUT_SECONDS: "240"
+        run: |
+          status=0
+          {
+            echo
+            echo "### Scenes in headless Chrome (WebGPU on SwiftShader)"
+            echo
+            echo "| Build | Scene | Result | fps, first 300 frames | cpuMs, first 300 | fps, steady | cpuMs, steady | Time to result | Failure |"
+            echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for build in nativeaot:artifacts/browser-nativeaot mono:artifacts/browser-mono/wwwroot; do
+            node scripts/smoke-browser.mjs "${build#*:}" "${build%%:*}" cube compute pbr showcase >> "$GITHUB_STEP_SUMMARY" || status=1
+          done
+          exit $status
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

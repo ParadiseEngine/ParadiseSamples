@@ -46,9 +46,17 @@ NativeAOT compiler for WebAssembly until .NET 12. NativeAOT-LLVM ships for .NET 
 project targets `net10.0` and needs the engine's `net10.0` builds of the browser libraries. Until a
 released `ParadiseVersion` ships them, the workflow packs those libraries from ParadiseEngine.
 
-[NativeAOT-LLVM browser build](.github/workflows/nativeaot-llvm.yml) publishes it on Linux and
-uploads the site as the `browser-nativeaot` artifact, with its sizes in the job summary. It deploys
-nothing. To publish it yourself on linux-x64 or win-x64 (there is no macOS compiler), install
+[NativeAOT-LLVM browser build](.github/workflows/nativeaot-llvm.yml) publishes it on Linux,
+publishes the Mono build from the same engine packages, runs every scene of both in headless Chrome
+(WebGPU on SwiftShader) and writes size and per-frame CPU time side by side in the job summary. It
+uploads the NativeAOT site as the `browser-nativeaot` artifact and deploys nothing.
+`scripts/smoke-browser.mjs` is that scene runner; `SMOKE_GPU=1` uses the local GPU instead:
+
+```sh
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" SMOKE_GPU=1 STEADY_SECONDS=8 \
+  node scripts/smoke-browser.mjs artifacts/browser-nativeaot nativeaot cube compute pbr showcase
+```
+ To publish it yourself on linux-x64 or win-x64 (there is no macOS compiler), install
 Emscripten 3.1.56, set `EMSDK`, and run:
 
 ```sh

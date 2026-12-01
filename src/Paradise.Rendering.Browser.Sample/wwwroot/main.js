@@ -10,7 +10,8 @@ try {
     if (!navigator.gpu) throw new Error('this browser exposes no navigator.gpu (WebGPU required)');
 
     const { getAssemblyExports, getConfig } = await dotnet.create();
-    const exports = await getAssemblyExports(getConfig().mainAssemblyName);
+    // NativeAOT-LLVM's dotnet.js has no boot config, so it names no main assembly.
+    const exports = await getAssemblyExports(getConfig().mainAssemblyName || 'Paradise.Rendering.Browser.Sample.dll');
     const program = exports.Paradise.Rendering.Browser.Sample.Program;
 
     const query = new URLSearchParams(location.search);

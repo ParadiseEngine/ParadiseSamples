@@ -1,0 +1,98 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The browser renderer sample compiled with NativeAOT-LLVM (dotnet/runtimelab) instead of run on
+       the Mono interpreter. It builds the same sources, shaders and page as
+       Paradise.Rendering.Browser.Sample; only the toolchain differs.
+
+       NativeAOT-LLVM ships for .NET 10 only, so this targets net10.0 and needs the engine's net10.0
+       builds of the browser libraries. It compiles on linux-x64 and win-x64 hosts with Emscripten
+       (EMSDK) and is kept out of ParadiseSamples.slnx; .github/workflows/nativeaot-llvm.yml
+       publishes it. See the README section "NativeAOT-LLVM browser build". -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The Mono sample's assembly name, so main.js finds the same [JSExport] namespace. -->
+    <AssemblyName>Paradise.Rendering.Browser.Sample</AssemblyName>
+    <RootNamespace>Paradise.Rendering.Browser.Sample</RootNamespace>
+
+    <!-- NativeAOT-LLVM isn't part of the SDK: no PublishAot, and the wasm-tools workload the SDK
+         asks for browser-wasm would confuse it (runtimelab docs, "Compiling with NativeAOT-LLVM"). -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <SelfContained>true</SelfContained>
+    <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
+    <!-- Emit the dotnet.js host API (dotnet.create, getAssemblyExports, JSImport/JSExport). -->
+    <DotNetJsApi>true</DotNetJsApi>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Debug info is embedded in the wasm by default and multiplies its size. -->
+    <NativeDebugSymbols>false</NativeDebugSymbols>
+    <!-- NuGet.config adds dotnet-experimental without source mapping, so CI can add the engine
+         packages it packs as another source; every version is pinned exactly. -->
+    <NoWarn>$(NoWarn);NU1507</NoWarn>
+
+    <!-- Where the publish lays out a servable site: the page, _framework/ and _content/. -->
+    <ParadiseSiteDir Condition="'$(ParadiseSiteDir)' == ''">$(MSBuildProjectDirectory)/bin/site/</ParadiseSiteDir>
+    <_SampleDir>$(MSBuildProjectDirectory)/../Paradise.Rendering.Browser.Sample/</_SampleDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Paradise.Diagnostics" />
+    <PackageReference Include="Paradise.Rendering" />
+    <PackageReference Include="Paradise.Rendering.Browser" GeneratePathProperty="true" />
+    <PackageReference Include="Paradise.Rendering.Pbr" />
+    <PackageReference Include="Paradise.Assets.Gltf" />
+    <PackageReference Include="Paradise.Features.Toml" />
+    <PackageReference Include="Microsoft.DotNet.ILCompiler.LLVM" />
+    <PackageReference Include="runtime.$(NETCoreSdkPortableRuntimeIdentifier).Microsoft.DotNet.ILCompiler.LLVM" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- What Microsoft.NET.Sdk.WebAssembly declares, so the platform analyzer accepts browser-only APIs. -->
+    <SupportedPlatform Remove="@(SupportedPlatform)" />
+    <SupportedPlatform Include="browser" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(_SampleDir)*.cs" Link="%(Filename)%(Extension)" />
+    <Compile Include="../Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <SlangShader Include="$(_SampleDir)Shaders/**/*.slang" />
+    <SlangShader Include="../Shared/Shaders/showcaseGlass.slang" />
+    <EmbeddedResource Include="../../engine.toml" LogicalName="engine.toml" />
+  </ItemGroup>
+
+  <!-- The Mono build fills the page's preload and import map placeholders
+       (OverrideHtmlAssetPlaceholders). NativeAOT-LLVM has neither, and an empty import map is a
+       parse error, so the copied page drops those two lines. -->
+  <UsingTask TaskName="ParadiseWriteIndexHtml" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        File.WriteAllLines(Destination, File.ReadAllLines(Source)
+            .Where(line => !line.Contains("id=\"webassembly\"") && !line.Contains("type=\"importmap\"")));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- NativeAOT-LLVM leaves the runtime in $(NativeOutputPath) (dotnet.js, dotnet.runtime.js,
+       dotnet.native.js/.wasm). Lay it out as the Mono sample's site: the runtime under _framework/,
+       the browser backend's shim under _content/, the sample's pages at the root. -->
+  <Target Name="LayOutParadiseSite" AfterTargets="CopyNativeBinary">
+    <ItemGroup>
+      <_ParadiseRuntimeFile Include="$(NativeOutputPath)dotnet*.js;$(NativeOutputPath)dotnet*.wasm;$(NativeOutputPath)dotnet*.map" />
+      <_ParadisePageFile Include="$(_SampleDir)wwwroot/*" Exclude="$(_SampleDir)wwwroot/index.html" />
+      <_ParadiseShimFile Include="$(PkgParadise_Rendering_Browser)/staticwebassets/*.js" />
+    </ItemGroup>
+    <Error Condition="'@(_ParadiseShimFile)' == ''" Text="No browser backend shim under $(PkgParadise_Rendering_Browser)/staticwebassets." />
+    <RemoveDir Directories="$(ParadiseSiteDir)" />
+    <Copy SourceFiles="@(_ParadiseRuntimeFile)" DestinationFolder="$(ParadiseSiteDir)_framework" />
+    <Copy SourceFiles="@(_ParadisePageFile)" DestinationFolder="$(ParadiseSiteDir)" />
+    <Copy SourceFiles="@(_ParadiseShimFile)" DestinationFolder="$(ParadiseSiteDir)_content/Paradise.Rendering.Browser" />
+    <ParadiseWriteIndexHtml Source="$(_SampleDir)wwwroot/index.html" Destination="$(ParadiseSiteDir)index.html" />
+    <Message Importance="high" Text="NativeAOT-LLVM site: $(ParadiseSiteDir)" />
+  </Target>
+
+</Project>

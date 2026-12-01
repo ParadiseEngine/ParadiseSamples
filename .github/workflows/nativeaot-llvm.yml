@@ -1,0 +1,126 @@
+name: NativeAOT-LLVM browser build
+
+# Publishes the browser renderer with NativeAOT-LLVM (dotnet/runtimelab) instead of the Mono
+# interpreter, and uploads the site for comparison. Experimental: it deploys nothing and the
+# Cloudflare site keeps the Mono build. NativeAOT-LLVM ships for .NET 10 only, so it needs the
+# engine's net10.0 builds of the browser libraries; until a released ParadiseVersion has them, the
+# engine packages are packed here from ENGINE_REF.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: ParadiseEngine branch, tag or commit to pack the engine packages from
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nativeaot-llvm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The engine change that adds the net10.0 builds (ParadiseEngine PR from this branch name).
+  # Switch to main once it merges, and drop the engine checkout once a release ships it.
+  ENGINE_REF: ${{ inputs.engine-ref || 'pikibun/can-we-use-net-10-to-build-nativeaot-version-of-3b99749c8429' }}
+  ENGINE_VERSION: 0.0.0-naot.${{ github.run_number }}
+  # The Emscripten release NativeAOT-LLVM is tested with (runtimelab
+  # eng/pipelines/runtimelab/install-emscripten.ps1).
+  EMSCRIPTEN_VERSION: 3.1.56
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ParadiseEngine/ParadiseEngine
+          ref: ${{ env.ENGINE_REF }}
+          path: engine
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Emscripten
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSCRIPTEN_VERSION }}
+      - name: Install Emscripten
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install "$EMSCRIPTEN_VERSION"
+          ~/emsdk/emsdk activate "$EMSCRIPTEN_VERSION"
+      - run: echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages/_slang
+          key: slang-${{ runner.os }}-${{ hashFiles('Directory.Build.props', 'Directory.Packages.props') }}
+
+      - name: Pack the engine's browser libraries
+        working-directory: engine
+        run: |
+          for project in \
+            src/Foundation/Paradise.Features \
+            src/Foundation/Paradise.Features.Toml \
+            src/Foundation/Paradise.Geometry \
+            src/Foundation/Paradise.Diagnostics \
+            src/Rendering/Paradise.Rendering \
+            src/Rendering/Paradise.Rendering.Browser \
+            src/Rendering/Paradise.Rendering.Pbr \
+            src/Assets/Paradise.Assets.Gltf; do
+            dotnet pack "$project" -c Release -p:Version="$ENGINE_VERSION" -o "$GITHUB_WORKSPACE/artifacts/engine-feed"
+          done
+
+      - name: Publish with NativeAOT-LLVM
+        run: |
+          start=$(date +%s)
+          dotnet publish src/Paradise.Rendering.Browser.NativeAot -c Release \
+            -p:ParadiseVersion="$ENGINE_VERSION" \
+            -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts/engine-feed" \
+            -p:ParadiseSiteDir="$GITHUB_WORKSPACE/artifacts/browser-nativeaot/" \
+            -bl:artifacts/nativeaot-publish.binlog
+          echo "PUBLISH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Report size
+        run: |
+          {
+            echo "### NativeAOT-LLVM browser site"
+            echo
+            echo "Publish took ${PUBLISH_SECONDS}s."
+            echo
+            node -e '
+              const { readdirSync, readFileSync, statSync } = require("node:fs");
+              const { brotliCompressSync } = require("node:zlib");
+              const root = process.argv[1];
+              const walk = d => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]);
+              let raw = 0, br = 0;
+              console.log("| File | Raw bytes | Brotli bytes |\n|---|---:|---:|");
+              for (const file of walk(root).sort()) {
+                const size = statSync(file).size, compressed = brotliCompressSync(readFileSync(file)).length;
+                raw += size; br += compressed;
+                console.log(`| ${file.slice(root.length + 1)} | ${size} | ${compressed} |`);
+              }
+              console.log(`| **Total** | **${raw}** | **${br}** |`);
+            ' artifacts/browser-nativeaot
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-nativeaot
+          path: |
+            artifacts/browser-nativeaot
+            artifacts/nativeaot-publish.binlog
+          if-no-files-found: error

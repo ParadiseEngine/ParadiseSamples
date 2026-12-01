@@ -37,6 +37,27 @@ npx wrangler pages dev dist
 The static gallery lives in `site/`; the published WebAssembly application lives under `rendering/`.
 Links and runtime assets are relative so they work on Pages and beneath `/samples/`.
 
+## NativeAOT-LLVM browser build (experimental)
+
+The deployed browser sample runs on the Mono interpreter. `src/Paradise.Rendering.Browser.NativeAot`
+builds the same sources, shaders and page with NativeAOT-LLVM from
+[dotnet/runtimelab](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM), the only
+NativeAOT compiler for WebAssembly until .NET 12. NativeAOT-LLVM ships for .NET 10 only, so the
+project targets `net10.0` and needs the engine's `net10.0` builds of the browser libraries. Until a
+released `ParadiseVersion` ships them, the workflow packs those libraries from ParadiseEngine.
+
+[NativeAOT-LLVM browser build](.github/workflows/nativeaot-llvm.yml) publishes it on Linux and
+uploads the site as the `browser-nativeaot` artifact, with its sizes in the job summary. It deploys
+nothing. To publish it yourself on linux-x64 or win-x64 (there is no macOS compiler), install
+Emscripten 3.1.56, set `EMSDK`, and run:
+
+```sh
+dotnet publish src/Paradise.Rendering.Browser.NativeAot -c Release -p:ParadiseSiteDir=$PWD/artifacts/browser-nativeaot/
+```
+
+The compiler comes from the `dotnet-experimental` feed (the project's `NuGet.config`). The project
+is not in `ParadiseSamples.slnx`.
+
 ## Deployment
 
 GitHub Actions builds all six samples, runs both console applications and a BT NativeAOT smoke

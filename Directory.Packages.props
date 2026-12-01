@@ -19,5 +19,11 @@
     <PackageVersion Include="Paradise.Windowing.Sdl" Version="[$(ParadiseVersion)]" />
     <PackageVersion Include="ppy.SDL3-CS" Version="2026.1002.1" />
     <PackageVersion Include="Zio" Version="0.25.0" />
+    <!-- NativeAOT-LLVM for the browser (Paradise.Rendering.Browser.NativeAot), from the
+         dotnet-experimental feed that project's NuGet.config adds. The compiler and its host
+         package must share one version; hosts are linux-x64 and win-x64 only. -->
+    <PackageVersion Include="Microsoft.DotNet.ILCompiler.LLVM" Version="10.0.0-rc.1.26357.1" />
+    <PackageVersion Include="runtime.linux-x64.Microsoft.DotNet.ILCompiler.LLVM" Version="10.0.0-rc.1.26357.1" />
+    <PackageVersion Include="runtime.win-x64.Microsoft.DotNet.ILCompiler.LLVM" Version="10.0.0-rc.1.26357.1" />
   </ItemGroup>
 </Project>

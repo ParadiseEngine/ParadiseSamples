@@ -1,0 +1,153 @@
+name: NativeAOT-LLVM browser build
+
+# Publishes the browser renderer with NativeAOT-LLVM (dotnet/runtimelab) and with the Mono
+# interpreter from the same engine packages, runs the cube, compute and PBR scenes of both in
+# headless Chrome, and reports size and per-frame CPU time side by side. Experimental: it deploys nothing and the
+# Cloudflare site keeps the Mono build. NativeAOT-LLVM ships for .NET 10 only, so it needs the
+# engine's net10.0 builds of the browser libraries; until a released ParadiseVersion has them, the
+# engine packages are packed here from ENGINE_REF.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: ParadiseEngine branch, tag or commit to pack the engine packages from
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nativeaot-llvm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The engine change that adds the net10.0 builds (ParadiseEngine PR from this branch name).
+  # Switch to main once it merges, and drop the engine checkout once a release ships it.
+  ENGINE_REF: ${{ inputs.engine-ref || 'pikibun/can-we-use-net-10-to-build-nativeaot-version-of-3b99749c8429' }}
+  ENGINE_VERSION: 0.0.0-naot.${{ github.run_number }}
+  # The Emscripten release NativeAOT-LLVM is tested with (runtimelab
+  # eng/pipelines/runtimelab/install-emscripten.ps1).
+  EMSCRIPTEN_VERSION: 3.1.56
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ParadiseEngine/ParadiseEngine
+          ref: ${{ env.ENGINE_REF }}
+          path: engine
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Emscripten
+        id: emsdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSCRIPTEN_VERSION }}
+      - name: Install Emscripten
+        if: steps.emsdk-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install "$EMSCRIPTEN_VERSION"
+          ~/emsdk/emsdk activate "$EMSCRIPTEN_VERSION"
+      - run: echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages/_slang
+          key: slang-${{ runner.os }}-${{ hashFiles('Directory.Build.props', 'Directory.Packages.props') }}
+
+      # Every engine package, as a release packs them: browser-capable ones carry net10.0 builds.
+      - name: Pack the engine packages
+        working-directory: engine
+        run: bash .github/scripts/pack-all.sh "$ENGINE_VERSION" "$GITHUB_WORKSPACE/artifacts/engine-feed"
+
+      - name: Publish with NativeAOT-LLVM
+        run: |
+          start=$(date +%s)
+          dotnet publish src/Paradise.Rendering.Browser.NativeAot -c Release \
+            -p:ParadiseVersion="$ENGINE_VERSION" \
+            -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts/engine-feed" \
+            -p:ParadiseSiteDir="$GITHUB_WORKSPACE/artifacts/browser-nativeaot/" \
+            -bl:artifacts/nativeaot-publish.binlog
+          echo "PUBLISH_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      # The same sample and engine packages on Mono, for comparison.
+      - name: Publish with Mono
+        run: |
+          dotnet workload install wasm-tools
+          dotnet publish src/Paradise.Rendering.Browser.Sample -c Release -o artifacts/browser-mono \
+            -p:ParadiseVersion="$ENGINE_VERSION" \
+            -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts/engine-feed" \
+            -p:WarningsNotAsErrors=NU1507
+
+      - name: Report size
+        run: |
+          {
+            echo "### NativeAOT-LLVM browser site"
+            echo
+            echo "NativeAOT-LLVM publish took ${PUBLISH_SECONDS}s. Sizes exclude source maps and precompressed copies."
+            echo
+            node -e '
+              const { readdirSync, readFileSync, statSync } = require("node:fs");
+              const { brotliCompressSync, constants } = require("node:zlib");
+              const walk = d => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]);
+              const mib = n => (n / 1048576).toFixed(2);
+              console.log("| Build | Files | Raw MiB | Brotli MiB | Largest file |\n|---|---:|---:|---:|---|");
+              for (const [label, root] of [["NativeAOT-LLVM", process.argv[1]], ["Mono interpreter", process.argv[2]]]) {
+                let raw = 0, br = 0, files = 0, largest = ["", 0];
+                for (const file of walk(root)) {
+                  if (/\.(br|gz|map)$/.test(file)) continue;
+                  const size = statSync(file).size;
+                  raw += size; files++;
+                  br += brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+                  if (size > largest[1]) largest = [file.slice(root.length + 1), size];
+                }
+                console.log(`| ${label} | ${files} | ${mib(raw)} | ${mib(br)} | ${largest[0]} (${mib(largest[1])} MiB) |`);
+              }
+            ' artifacts/browser-nativeaot artifacts/browser-mono/wwwroot
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Headless Chrome, WebGPU on SwiftShader: fps is software rendering, cpuMs is the managed
+      # time per frame, comparable between the two runtimes on this machine. The showcase is left
+      # out: on SwiftShader it doesn't finish setting up within four minutes on either runtime.
+      # Run it on a GPU with SMOKE_GPU=1 (README).
+      - name: Run the scenes on both builds
+        env:
+          STEADY_SECONDS: "5"
+          SCENE_TIMEOUT_SECONDS: "180"
+        run: |
+          status=0
+          {
+            echo
+            echo "### Scenes in headless Chrome (WebGPU on SwiftShader)"
+            echo
+            echo "| Build | Scene | Result | fps, first 300 frames | cpuMs, first 300 | fps, steady | cpuMs, steady | Time to result | Failure |"
+            echo "|---|---|---|---:|---:|---:|---:|---:|---|"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          for build in nativeaot:artifacts/browser-nativeaot mono:artifacts/browser-mono/wwwroot; do
+            node scripts/smoke-browser.mjs "${build#*:}" "${build%%:*}" cube compute pbr | tee -a "$GITHUB_STEP_SUMMARY"
+            [ "${PIPESTATUS[0]}" -eq 0 ] || status=1
+          done
+          exit $status
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-nativeaot
+          path: |
+            artifacts/browser-nativeaot
+            artifacts/nativeaot-publish.binlog
+          if-no-files-found: error

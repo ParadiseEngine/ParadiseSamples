@@ -10,7 +10,8 @@ try {
     if (!navigator.gpu) throw new Error('this browser exposes no navigator.gpu (WebGPU required)');
 
     const { getAssemblyExports, getConfig } = await dotnet.create();
-    const exports = await getAssemblyExports(getConfig().mainAssemblyName);
+    // NativeAOT-LLVM's dotnet.js has no boot config, so it names no main assembly.
+    const exports = await getAssemblyExports(getConfig().mainAssemblyName || 'Paradise.Rendering.Browser.Sample.dll');
     const program = exports.Paradise.Rendering.Browser.Sample.Program;
 
     const query = new URLSearchParams(location.search);
@@ -87,7 +88,9 @@ try {
     requestAnimationFrame(frame);
 } catch (error) {
     // The managed side writes its own SAMPLE-FAIL when it can; this covers everything before the
-    // runtime is up (no WebGPU, a failed download, a broken import).
-    status.textContent = `SAMPLE-FAIL: ${error && error.message ? error.message : error}`;
+    // runtime is up (no WebGPU, a failed download, a broken import). Keep the managed one: under
+    // NativeAOT-LLVM a rethrown C# exception reaches JS only as "C# exception from NativeAOT".
+    if (!status.textContent.startsWith('SAMPLE-FAIL'))
+        status.textContent = `SAMPLE-FAIL: ${error && error.message ? error.message : error}`;
     console.error(error);
 }

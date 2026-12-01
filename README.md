@@ -37,6 +37,36 @@ npx wrangler pages dev dist
 The static gallery lives in `site/`; the published WebAssembly application lives under `rendering/`.
 Links and runtime assets are relative so they work on Pages and beneath `/samples/`.
 
+## NativeAOT-LLVM browser build (experimental)
+
+The deployed browser sample runs on the Mono interpreter. `src/Paradise.Rendering.Browser.NativeAot`
+builds the same sources, shaders and page with NativeAOT-LLVM from
+[dotnet/runtimelab](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM), the only
+NativeAOT compiler for WebAssembly until .NET 12. NativeAOT-LLVM ships for .NET 10 only, so the
+project targets `net10.0` and needs the engine's `net10.0` builds of the browser libraries. Until a
+released `ParadiseVersion` ships them, the workflow packs the engine packages from ParadiseEngine.
+
+[NativeAOT-LLVM browser build](.github/workflows/nativeaot-llvm.yml) publishes it on Linux,
+publishes the Mono build from the same engine packages, runs the cube, compute and PBR scenes of both
+in headless Chrome (WebGPU on SwiftShader; the showcase is too heavy for it) and writes size and
+per-frame CPU time side by side in the job summary. It
+uploads the NativeAOT site as the `browser-nativeaot` artifact and deploys nothing.
+`scripts/smoke-browser.mjs` is that scene runner; `SMOKE_GPU=1` uses the local GPU instead:
+
+```sh
+CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" SMOKE_GPU=1 STEADY_SECONDS=8 \
+  node scripts/smoke-browser.mjs artifacts/browser-nativeaot nativeaot cube compute pbr showcase
+```
+ To publish it yourself on linux-x64 or win-x64 (there is no macOS compiler), install
+Emscripten 3.1.56, set `EMSDK`, and run:
+
+```sh
+dotnet publish src/Paradise.Rendering.Browser.NativeAot -c Release -p:ParadiseSiteDir=$PWD/artifacts/browser-nativeaot/
+```
+
+The compiler comes from the `dotnet-experimental` feed (the project's `NuGet.config`). The project
+is not in `ParadiseSamples.slnx`.
+
 ## Deployment
 
 GitHub Actions builds all six samples, runs both console applications and a BT NativeAOT smoke

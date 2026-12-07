@@ -103,10 +103,12 @@ internal sealed class GiDemoScene : IDisposable
         var whiteBox = Box(white);
 
         // The room: 6 m wide, 4 m tall, 6 m deep, floor at y = 0, open toward +z (the camera).
+        // The slabs abut and never overlap: two faces in one plane round to slightly different
+        // depths, which the camera's reversed-Z depth buffer resolves as stripes of both materials.
         const float w = 6f, h = 4f, d = 6f, t = 0.2f;
-        Add(whiteBox, Matrix4x4.CreateScale(w + 2 * t, t, d + 2 * t) * Matrix4x4.CreateTranslation(0f, -t / 2, 0f)); // floor
-        Add(whiteBox, Matrix4x4.CreateScale(w + 2 * t, t, d + 2 * t) * Matrix4x4.CreateTranslation(0f, h + t / 2, 0f)); // ceiling
-        Add(whiteBox, Matrix4x4.CreateScale(w + 2 * t, h + 2 * t, t) * Matrix4x4.CreateTranslation(0f, h / 2, -d / 2 - t / 2)); // back
+        Add(whiteBox, Matrix4x4.CreateScale(w, t, d + 2 * t) * Matrix4x4.CreateTranslation(0f, -t / 2, 0f)); // floor
+        Add(whiteBox, Matrix4x4.CreateScale(w, t, d + 2 * t) * Matrix4x4.CreateTranslation(0f, h + t / 2, 0f)); // ceiling
+        Add(whiteBox, Matrix4x4.CreateScale(w, h, t) * Matrix4x4.CreateTranslation(0f, h / 2, -d / 2 - t / 2)); // back
         Add(Box(red), Matrix4x4.CreateScale(t, h + 2 * t, d + 2 * t) * Matrix4x4.CreateTranslation(-w / 2 - t / 2, h / 2, 0f)); // left
         Add(Box(green), Matrix4x4.CreateScale(t, h + 2 * t, d + 2 * t) * Matrix4x4.CreateTranslation(w / 2 + t / 2, h / 2, 0f)); // right
         Add(Box(panel), Matrix4x4.CreateScale(1.6f, 0.05f, 1.6f) * Matrix4x4.CreateTranslation(0f, h - 0.03f, -0.5f)); // ceiling light
